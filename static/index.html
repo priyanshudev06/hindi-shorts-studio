@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hindi Shorts Studio</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #242424; background: #f5f4f1; }
+    body { max-width: 960px; margin: 0 auto; padding: 28px 18px 56px; }
+    h1 { margin-bottom: 6px; }
+    .intro, .muted { color: #646464; }
+    .panel, .card { background: white; border: 1px solid #e5e2dc; border-radius: 12px; padding: 18px; margin: 18px 0; }
+    label { display: block; font-weight: 650; margin: 12px 0 5px; }
+    input, textarea { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #c9c6c0; border-radius: 7px; font: inherit; }
+    textarea { min-height: 100px; resize: vertical; }
+    button { border: 0; border-radius: 7px; padding: 10px 14px; cursor: pointer; font: inherit; font-weight: 650; margin: 12px 8px 0 0; }
+    .primary { color: white; background: #6b3de0; }
+    .secondary { background: #ece9e3; }
+    .danger { color: #8a1f1f; background: #f9e6e3; }
+    .status { display: inline-block; border-radius: 20px; padding: 4px 10px; background: #ece9e3; font-size: .85rem; }
+    .error { color: #a02222; white-space: pre-wrap; }
+    .scene { border-left: 3px solid #d9cafa; padding: 4px 12px; margin: 10px 0; }
+    .actions { display: flex; flex-wrap: wrap; }
+    .notice { border-left: 3px solid #e0a72e; padding-left: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Hindi Shorts Studio</h1>
+  <p class="intro">Draft original Hindi comedy concepts, review them, and approve only the ones you want to take forward.</p>
+  <p class="notice">Approval records your decision; this MVP does not render or publish videos yet.</p>
+
+  <section class="panel">
+    <h2>Create a draft</h2>
+    <form id="generate-form">
+      <label for="topic">Topic or situation (optional)</label>
+      <input id="topic" maxlength="300" placeholder="e.g. family group chats, chai break, exam results">
+      <label for="locale">Hindi style / locale</label>
+      <input id="locale" maxlength="80" value="colloquial Hindi">
+      <button class="primary" type="submit">Generate with AI</button>
+    </form>
+    <p class="muted">AI generation needs LLM_API_KEY and LLM_MODEL configured on the server. Without a provider, the app reports that clearly.</p>
+    <p id="message" class="error" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Drafts</h2>
+    <div id="drafts"></div>
+  </section>
+
+  <script>
+    const draftsRoot = document.getElementById("drafts");
+    const message = document.getElementById("message");
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || "Request failed.");
+      return body;
+    }
+
+    function addField(card, labelText, value, field, multiline = false) {
+      const label = element("label", labelText);
+      const input = element(multiline ? "textarea" : "input");
+      input.dataset.field = field;
+      input.value = value;
+      label.appendChild(input);
+      card.appendChild(label);
+    }
+
+    function renderDraft(draft) {
+      const card = element("article", undefined, "card");
+      const header = element("div");
+      header.appendChild(element("h3", draft.title));
+      header.appendChild(element("span", draft.status, "status"));
+      card.appendChild(header);
+      card.appendChild(element("p", draft.premise));
+      addField(card, "Title", draft.title, "title");
+      addField(card, "Premise", draft.premise, "premise", true);
+      addField(card, "Hook", draft.hook, "hook", true);
+      addField(card, "Script", draft.script, "script", true);
+      addField(card, "Caption", draft.caption, "caption", true);
+      addField(card, "Hashtags (comma-separated)", draft.hashtags.join(", "), "hashtags");
+      addField(card, "Audio / music direction", draft.audio_notes, "audio_notes", true);
+
+      card.appendChild(element("h4", "Storyboard"));
+      draft.scenes.forEach((scene, index) => {
+        const sceneNode = element("div", undefined, "scene");
+        sceneNode.appendChild(element("strong", `Scene ${index + 1}: ${scene.visual}`));
+        sceneNode.appendChild(element("p", scene.dialogue));
+        card.appendChild(sceneNode);
+      });
+
+      const actions = element("div", undefined, "actions");
+      if (draft.status === "draft") {
+        const save = element("button", "Save edits", "secondary");
+        save.type = "button";
+        save.addEventListener("click", async () => {
+          try {
+            const values = Object.fromEntries(
+              [...card.querySelectorAll("[data-field]")].map((input) => [input.dataset.field, input.value])
+            );
+            values.hashtags = values.hashtags.split(",").map((tag) => tag.trim()).filter(Boolean);
+            await request(`/api/drafts/${draft.id}`, {
+              method: "PUT",
+              body: JSON.stringify({ ...draft, ...values }),
+            });
+            message.textContent = "Edits saved.";
+            await loadDrafts();
+          } catch (error) { message.textContent = error.message; }
+        });
+        actions.appendChild(save);
+
+        for (const [status, label, style] of [
+          ["approve", "Approve draft", "primary"],
+          ["reject", "Reject", "danger"],
+        ]) {
+          const button = element("button", label, style);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            try {
+              await request(`/api/drafts/${draft.id}/${status}`, { method: "POST" });
+              message.textContent = status === "approve"
+                ? "Approved. This draft is recorded as ready for the next production step; it has not been published."
+                : "Draft rejected.";
+              await loadDrafts();
+            } catch (error) { message.textContent = error.message; }
+          });
+          actions.appendChild(button);
+        }
+      }
+      card.appendChild(actions);
+      return card;
+    }
+
+    async function loadDrafts() {
+      try {
+        const drafts = await request("/api/drafts");
+        draftsRoot.replaceChildren(...drafts.map(renderDraft));
+        if (!drafts.length) draftsRoot.appendChild(element("p", "No drafts yet.", "muted"));
+      } catch (error) { message.textContent = error.message; }
+    }
+
+    document.getElementById("generate-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      message.textContent = "Generating draft…";
+      try {
+        const topic = document.getElementById("topic").value.trim();
+        const locale = document.getElementById("locale").value.trim() || "colloquial Hindi";
+        await request("/api/drafts/generate", {
+          method: "POST",
+          body: JSON.stringify({ topic: topic || null, locale }),
+        });
+        message.textContent = "Draft created. Review and edit it before approving.";
+        await loadDrafts();
+      } catch (error) { message.textContent = error.message; }
+    });
+
+    loadDrafts();
+  </script>
+</body>
+</html>
