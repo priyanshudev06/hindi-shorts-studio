@@ -6,50 +6,74 @@
   <title>Hindi Shorts Studio</title>
   <style>
     :root { color-scheme: light; font-family: system-ui, sans-serif; color: #242424; background: #f5f4f1; }
-    body { max-width: 960px; margin: 0 auto; padding: 28px 18px 56px; }
+    body { max-width: 1000px; margin: 0 auto; padding: 28px 18px 56px; }
     h1 { margin-bottom: 6px; }
     .intro, .muted { color: #646464; }
     .panel, .card { background: white; border: 1px solid #e5e2dc; border-radius: 12px; padding: 18px; margin: 18px 0; }
     label { display: block; font-weight: 650; margin: 12px 0 5px; }
-    input, textarea { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #c9c6c0; border-radius: 7px; font: inherit; }
+    input, textarea, select { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #c9c6c0; border-radius: 7px; font: inherit; }
     textarea { min-height: 100px; resize: vertical; }
     button { border: 0; border-radius: 7px; padding: 10px 14px; cursor: pointer; font: inherit; font-weight: 650; margin: 12px 8px 0 0; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
     .primary { color: white; background: #6b3de0; }
     .secondary { background: #ece9e3; }
     .danger { color: #8a1f1f; background: #f9e6e3; }
-    .status { display: inline-block; border-radius: 20px; padding: 4px 10px; background: #ece9e3; font-size: .85rem; }
+    .status { display: inline-block; border-radius: 20px; padding: 4px 10px; background: #ece9e3; font-size: .85rem; margin: 0 5px 5px 0; }
     .error { color: #a02222; white-space: pre-wrap; }
     .scene { border-left: 3px solid #d9cafa; padding: 4px 12px; margin: 10px 0; }
     .actions { display: flex; flex-wrap: wrap; }
     .notice { border-left: 3px solid #e0a72e; padding-left: 12px; }
+    .research-item { border-top: 1px solid #eee; padding: 12px 0; }
+    .research-item a { color: #4a2bb5; }
+    .check-row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+    .check-row label { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+    .check-row input { width: auto; }
+    video { display: block; width: min(100%, 360px); max-height: 640px; background: #111; border-radius: 10px; margin-top: 12px; }
   </style>
 </head>
 <body>
   <h1>Hindi Shorts Studio</h1>
-  <p class="intro">Draft original Hindi comedy concepts, review them, and approve only the ones you want to take forward.</p>
-  <p class="notice">Approval records your decision; this MVP does not render or publish videos yet.</p>
+  <p class="intro">Research public YouTube signals, create original Hindi comedy, review the script, render a vertical video, then explicitly approve each public post.</p>
+  <p class="notice">No post is sent automatically. Generated video uses original text/graphic cards; only upload audio you own or are licensed to use.</p>
 
   <section class="panel">
-    <h2>Create a draft</h2>
+    <h2>Connected services</h2>
+    <div id="service-status" class="muted">Checking local configuration…</div>
+    <p class="muted">Configure credentials in your local .env file. Never paste API keys or OAuth tokens into this page or commit them.</p>
+  </section>
+
+  <section class="panel">
+    <h2>1. Research ideas</h2>
+    <form id="research-form">
+      <label for="research-topic">Topic (optional)</label>
+      <input id="research-topic" maxlength="200" placeholder="family group chats, chai break, exam results">
+      <button class="primary" type="submit">Search recent Hindi YouTube videos</button>
+    </form>
+    <p id="research-note" class="muted" role="status"></p>
+    <div id="research-results"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Create a draft without research</h2>
     <form id="generate-form">
-      <label for="topic">Topic or situation (optional)</label>
-      <input id="topic" maxlength="300" placeholder="e.g. family group chats, chai break, exam results">
+      <label for="topic">Topic or situation</label>
+      <input id="topic" maxlength="300" required placeholder="e.g. family group chats, chai break">
       <label for="locale">Hindi style / locale</label>
       <input id="locale" maxlength="80" value="colloquial Hindi">
       <button class="primary" type="submit">Generate with AI</button>
     </form>
-    <p class="muted">AI generation needs LLM_API_KEY and LLM_MODEL configured on the server. Without a provider, the app reports that clearly.</p>
-    <p id="message" class="error" role="status"></p>
   </section>
 
+  <p id="message" class="error" role="status"></p>
   <section>
-    <h2>Drafts</h2>
+    <h2>2. Review and produce</h2>
     <div id="drafts"></div>
   </section>
 
   <script>
     const draftsRoot = document.getElementById("drafts");
     const message = document.getElementById("message");
+    let serviceConfig = {};
 
     function element(tag, text, className) {
       const node = document.createElement(tag);
@@ -63,9 +87,30 @@
         headers: { "Content-Type": "application/json" },
         ...options,
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.detail || "Request failed.");
+      let body;
+      try { body = await response.json(); }
+      catch { body = { detail: "The server returned an invalid response." }; }
+      if (!response.ok) {
+        const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        throw new Error(detail || "Request failed.");
+      }
       return body;
+    }
+
+    async function loadConfig() {
+      try {
+        serviceConfig = await request("/api/config");
+        const labels = [
+          ["AI generation", "ai_generation"],
+          ["YouTube research", "youtube_research"],
+          ["YouTube publishing", "youtube_publishing"],
+          ["Instagram publishing", "instagram_publishing"],
+        ];
+        const status = document.getElementById("service-status");
+        status.replaceChildren(...labels.map(([label, key]) =>
+          element("span", `${label}: ${serviceConfig[key] ? "configured" : "not configured"}`, "status")
+        ));
+      } catch (error) { message.textContent = error.message; }
     }
 
     function addField(card, labelText, value, field, multiline = false) {
@@ -75,6 +120,17 @@
       input.value = value;
       label.appendChild(input);
       card.appendChild(label);
+    }
+
+    async function makeDraft(topic, sources = []) {
+      message.textContent = "Generating an original Hindi draft…";
+      const locale = document.getElementById("locale").value.trim() || "colloquial Hindi";
+      await request("/api/drafts/generate", {
+        method: "POST",
+        body: JSON.stringify({ topic, locale, research_sources: sources }),
+      });
+      message.textContent = "Draft created. Review and edit the script and storyboard before approving.";
+      await loadDrafts();
     }
 
     function renderDraft(draft) {
@@ -91,16 +147,23 @@
       addField(card, "Caption", draft.caption, "caption", true);
       addField(card, "Hashtags (comma-separated)", draft.hashtags.join(", "), "hashtags");
       addField(card, "Audio / music direction", draft.audio_notes, "audio_notes", true);
+      addField(card, "Storyboard (edit as JSON)", JSON.stringify(draft.scenes, null, 2), "scenes", true);
 
-      card.appendChild(element("h4", "Storyboard"));
-      draft.scenes.forEach((scene, index) => {
-        const sceneNode = element("div", undefined, "scene");
-        sceneNode.appendChild(element("strong", `Scene ${index + 1}: ${scene.visual}`));
-        sceneNode.appendChild(element("p", scene.dialogue));
-        card.appendChild(sceneNode);
-      });
+      if (draft.research_sources.length) {
+        card.appendChild(element("h4", "Research signals (not scripts to copy)"));
+        draft.research_sources.forEach((source) => {
+          const item = element("p", `${source.title} — ${source.channel}, ${source.views_per_day.toLocaleString()} views/day`);
+          if (source.url.startsWith("https://www.youtube.com/")) {
+            const link = element("a", " View source");
+            link.href = source.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            item.appendChild(link);
+          }
+          card.appendChild(item);
+        });
+      }
 
-      const actions = element("div", undefined, "actions");
       if (draft.status === "draft") {
         const save = element("button", "Save edits", "secondary");
         save.type = "button";
@@ -110,35 +173,128 @@
               [...card.querySelectorAll("[data-field]")].map((input) => [input.dataset.field, input.value])
             );
             values.hashtags = values.hashtags.split(",").map((tag) => tag.trim()).filter(Boolean);
+            values.scenes = JSON.parse(values.scenes);
             await request(`/api/drafts/${draft.id}`, {
               method: "PUT",
               body: JSON.stringify({ ...draft, ...values }),
             });
             message.textContent = "Edits saved.";
             await loadDrafts();
+          } catch (error) { message.textContent = `Could not save edits: ${error.message}`; }
+        });
+        card.appendChild(save);
+
+        const approve = element("button", "Approve script", "primary");
+        approve.type = "button";
+        approve.addEventListener("click", async () => {
+          try {
+            await request(`/api/drafts/${draft.id}/approve`, { method: "POST" });
+            message.textContent = "Script approved. You can now add audio and render a preview.";
+            await loadDrafts();
           } catch (error) { message.textContent = error.message; }
         });
-        actions.appendChild(save);
+        card.appendChild(approve);
 
-        for (const [status, label, style] of [
-          ["approve", "Approve draft", "primary"],
-          ["reject", "Reject", "danger"],
-        ]) {
-          const button = element("button", label, style);
-          button.type = "button";
-          button.addEventListener("click", async () => {
-            try {
-              await request(`/api/drafts/${draft.id}/${status}`, { method: "POST" });
-              message.textContent = status === "approve"
-                ? "Approved. This draft is recorded as ready for the next production step; it has not been published."
-                : "Draft rejected.";
-              await loadDrafts();
-            } catch (error) { message.textContent = error.message; }
-          });
-          actions.appendChild(button);
-        }
+        const reject = element("button", "Reject", "danger");
+        reject.type = "button";
+        reject.addEventListener("click", async () => {
+          try {
+            await request(`/api/drafts/${draft.id}/reject`, { method: "POST" });
+            message.textContent = "Draft rejected.";
+            await loadDrafts();
+          } catch (error) { message.textContent = error.message; }
+        });
+        card.appendChild(reject);
       }
-      card.appendChild(actions);
+
+      if (draft.status === "approved" && !draft.has_video) {
+        const audioForm = element("form");
+        audioForm.appendChild(element("h4", "Optional: add your licensed audio"));
+        const mode = element("select");
+        const musicOption = element("option", "Background music");
+        musicOption.value = "music";
+        const voiceOption = element("option", "Voiceover");
+        voiceOption.value = "voiceover";
+        mode.append(musicOption, voiceOption);
+        const file = element("input");
+        file.type = "file";
+        file.accept = ".mp3,.wav,.m4a,.aac,.ogg,.flac";
+        const upload = element("button", draft.has_audio ? "Replace audio" : "Upload audio", "secondary");
+        upload.type = "submit";
+        audioForm.append(mode, file, upload);
+        audioForm.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (!file.files.length) { message.textContent = "Choose an audio file first."; return; }
+          const form = new FormData();
+          form.append("audio", file.files[0]);
+          try {
+            const response = await fetch(`/api/drafts/${draft.id}/audio?mode=${mode.value}`, { method: "POST", body: form });
+            const body = await response.json();
+            if (!response.ok) throw new Error(body.detail || "Audio upload failed.");
+            message.textContent = "Audio uploaded.";
+            await loadDrafts();
+          } catch (error) { message.textContent = error.message; }
+        });
+        card.appendChild(audioForm);
+
+        const render = element("button", "Render video preview", "primary");
+        render.type = "button";
+        render.addEventListener("click", async () => {
+          message.textContent = "Rendering vertical MP4…";
+          try {
+            await request(`/api/drafts/${draft.id}/render`, { method: "POST" });
+            message.textContent = "Video rendered. Preview it before publishing.";
+            await loadDrafts();
+          } catch (error) { message.textContent = error.message; }
+        });
+        card.appendChild(render);
+      }
+
+      if (draft.has_video) {
+        const preview = element("video");
+        preview.controls = true;
+        preview.src = `${draft.video_url}?v=${encodeURIComponent(draft.updated_at)}`;
+        card.appendChild(preview);
+        const publishForm = element("div");
+        publishForm.appendChild(element("h4", "Publish this approved video"));
+        const checks = element("div", undefined, "check-row");
+        for (const [platform, configured] of [
+          ["youtube", serviceConfig.youtube_publishing],
+          ["instagram", serviceConfig.instagram_publishing],
+        ]) {
+          const label = element("label", platform === "youtube" ? "YouTube" : "Instagram");
+          const checkbox = element("input");
+          checkbox.type = "checkbox";
+          checkbox.value = platform;
+          checkbox.checked = Boolean(configured);
+          checkbox.disabled = !configured || Boolean(draft.published_platforms[platform]);
+          label.prepend(checkbox);
+          checks.appendChild(label);
+          if (draft.published_platforms[platform]) {
+            checks.appendChild(element("span", `already published (${draft.published_platforms[platform]})`, "status"));
+          }
+        }
+        publishForm.appendChild(checks);
+        const publish = element("button", "Publish now", "primary");
+        publish.type = "button";
+        publish.addEventListener("click", async () => {
+          const platforms = [...checks.querySelectorAll("input:checked:not(:disabled)")].map((input) => input.value);
+          if (!platforms.length) { message.textContent = "Select a configured platform."; return; }
+          if (!window.confirm(`Publish this video now to ${platforms.join(" and ")}? This will make it public.`)) return;
+          try {
+            const result = await request(`/api/drafts/${draft.id}/publish`, {
+              method: "POST",
+              body: JSON.stringify({ platforms, confirm: true }),
+            });
+            message.textContent = `Published: ${JSON.stringify(result.results)}`;
+            await loadConfig();
+            await loadDrafts();
+          } catch (error) { message.textContent = error.message; await loadDrafts(); }
+        });
+        publishForm.appendChild(publish);
+        publishForm.appendChild(element("p", "Publishing is a public action. Each platform is attempted only after this confirmation.", "muted"));
+        card.appendChild(publishForm);
+      }
       return card;
     }
 
@@ -150,21 +306,50 @@
       } catch (error) { message.textContent = error.message; }
     }
 
+    document.getElementById("research-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const resultRoot = document.getElementById("research-results");
+      document.getElementById("research-note").textContent = "Searching recent public YouTube videos…";
+      resultRoot.replaceChildren();
+      try {
+        const topic = document.getElementById("research-topic").value.trim();
+        const result = await request("/api/research/youtube", {
+          method: "POST",
+          body: JSON.stringify({ topic: topic || null }),
+        });
+        document.getElementById("research-note").textContent = result.notice;
+        if (!result.sources.length) resultRoot.appendChild(element("p", "No matching recent videos found.", "muted"));
+        result.sources.forEach((source) => {
+          const item = element("div", undefined, "research-item");
+          const link = element("a", source.title);
+          link.href = source.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          item.append(link, element("p", `${source.channel} · ${source.views.toLocaleString()} views · ${source.views_per_day.toLocaleString()} views/day`, "muted"));
+          const develop = element("button", "Create an original idea from this signal", "secondary");
+          develop.type = "button";
+          develop.addEventListener("click", async () => {
+            try {
+              await makeDraft(topic || "Hindi comedy", [source]);
+              window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+            } catch (error) { message.textContent = error.message; }
+          });
+          item.appendChild(develop);
+          resultRoot.appendChild(item);
+        });
+      } catch (error) {
+        document.getElementById("research-note").textContent = error.message;
+      }
+    });
+
     document.getElementById("generate-form").addEventListener("submit", async (event) => {
       event.preventDefault();
-      message.textContent = "Generating draft…";
       try {
-        const topic = document.getElementById("topic").value.trim();
-        const locale = document.getElementById("locale").value.trim() || "colloquial Hindi";
-        await request("/api/drafts/generate", {
-          method: "POST",
-          body: JSON.stringify({ topic: topic || null, locale }),
-        });
-        message.textContent = "Draft created. Review and edit it before approving.";
-        await loadDrafts();
+        await makeDraft(document.getElementById("topic").value.trim());
       } catch (error) { message.textContent = error.message; }
     });
 
+    loadConfig();
     loadDrafts();
   </script>
 </body>
